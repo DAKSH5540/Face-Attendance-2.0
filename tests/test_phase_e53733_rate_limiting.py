@@ -310,6 +310,75 @@ class PhaseE53733RateLimitingUnitTests(unittest.TestCase):
             "198.51.100.55",
         )
 
+    def test_08_trusted_proxy_hops_resolution_and_spoofing_protection(self):
+        def _req(direct_ip: str, xff: str = None):
+            headers = {"x-forwarded-for": xff} if xff is not None else {}
+            return SimpleNamespace(
+                client=SimpleNamespace(host=direct_ip),
+                headers=headers,
+            )
+
+        # Default zero-hop ignores X-Forwarded-For when CIDRs are empty
+        self.assertEqual(
+            resolve_client_ip(
+                _req("203.0.113.10", "198.51.100.1"),
+                trusted_proxy_cidrs=(),
+                trusted_proxy_hops=0,
+            ),
+            "203.0.113.10",
+        )
+        # 1 trusted hop extracts rightmost entry and ignores spoofed left entries
+        self.assertEqual(
+            resolve_client_ip(
+                _req("100.64.0.1", "1.2.3.4, 198.51.100.22"),
+                trusted_proxy_cidrs=(),
+                trusted_proxy_hops=1,
+            ),
+            "198.51.100.22",
+        )
+        # 2 trusted hops extracts 2nd from right and ignores spoofed left entries
+        self.assertEqual(
+            resolve_client_ip(
+                _req("100.64.0.2", "9.9.9.9, 198.51.100.33, 44.226.1.5"),
+                trusted_proxy_cidrs=(),
+                trusted_proxy_hops=2,
+            ),
+            "198.51.100.33",
+        )
+        # Missing or shorter-than-configured chain fails safely to direct_ip
+        self.assertEqual(
+            resolve_client_ip(
+                _req("100.64.0.2", None),
+                trusted_proxy_cidrs=(),
+                trusted_proxy_hops=2,
+            ),
+            "100.64.0.2",
+        )
+        self.assertEqual(
+            resolve_client_ip(
+                _req("100.64.0.2", "198.51.100.33"),
+                trusted_proxy_cidrs=(),
+                trusted_proxy_hops=2,
+            ),
+            "100.64.0.2",
+        )
+        # Malformed IP in tail fails safely to direct_ip
+        self.assertEqual(
+            resolve_client_ip(
+                _req("100.64.0.2", "not-an-ip, 44.226.1.5"),
+                trusted_proxy_cidrs=(),
+                trusted_proxy_hops=2,
+            ),
+            "100.64.0.2",
+        )
+        # Negative hop count rejected
+        with self.assertRaises(ValueError):
+            resolve_client_ip(
+                _req("100.64.0.2", "198.51.100.1"),
+                trusted_proxy_cidrs=(),
+                trusted_proxy_hops=-1,
+            )
+
 
 class PhaseE53733EndpointRateLimitCompatibilityTests(unittest.TestCase):
     def setUp(self):

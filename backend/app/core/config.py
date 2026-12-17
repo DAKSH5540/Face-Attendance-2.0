@@ -138,6 +138,9 @@ TRUSTED_PROXY_CIDRS = tuple(
     for part in os.getenv("TRUSTED_PROXY_CIDRS", "").split(",")
     if part.strip()
 )
+TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
+if TRUSTED_PROXY_HOPS < 0:
+    raise RuntimeError("TRUSTED_PROXY_HOPS must be a non-negative integer.")
 
 # Human Authentication Rate Limiting
 LOGIN_RATE_LIMIT = int(os.getenv("LOGIN_RATE_LIMIT", "10"))

@@ -14,6 +14,7 @@ from app.core.config import (
     REDIS_URL,
     REQUIRE_SHARED_RATE_LIMIT,
     TRUSTED_PROXY_CIDRS,
+    TRUSTED_PROXY_HOPS,
     WEB_CONCURRENCY,
 )
 from fastapi import HTTPException, Request, status
@@ -69,6 +70,7 @@ def _is_ip_in_networks(ip_str: str, networks: tuple[_Network, ...]) -> bool:
 def resolve_client_ip(
     request: Request,
     trusted_proxy_cidrs: Optional[Sequence[Union[str, _Network]]] = None,
+    trusted_proxy_hops: Optional[int] = None,
 ) -> str:
     """Resolve client IP safely, trusting X-Forwarded-For only from configured proxies."""
     direct_ip = (
@@ -79,7 +81,17 @@ def resolve_client_ip(
     networks = parse_trusted_proxy_cidrs(
         TRUSTED_PROXY_CIDRS if trusted_proxy_cidrs is None else trusted_proxy_cidrs
     )
-    if not networks or not _is_ip_in_networks(direct_ip, networks):
+    hops_count = (
+        TRUSTED_PROXY_HOPS if trusted_proxy_hops is None else trusted_proxy_hops
+    )
+    if hops_count < 0:
+        raise ValueError("trusted_proxy_hops must be a non-negative integer.")
+
+    use_cidr_trust = bool(networks)
+    if use_cidr_trust and not _is_ip_in_networks(direct_ip, networks):
+        return direct_ip
+
+    if not use_cidr_trust and hops_count == 0:
         return direct_ip
 
     xff = request.headers.get("x-forwarded-for") or request.headers.get(
@@ -92,18 +104,32 @@ def resolve_client_ip(
     if not hops:
         return direct_ip
 
-    last_valid = direct_ip
-    for hop in reversed(hops):
+    if use_cidr_trust:
+        last_valid = direct_ip
+        for hop in reversed(hops):
+            try:
+                addr = ipaddress.ip_address(hop)
+            except ValueError:
+                return last_valid
+            hop_str = str(addr)
+            if _is_ip_in_networks(hop_str, networks):
+                last_valid = hop_str
+                continue
+            return hop_str
+        return last_valid
+
+    # Explicit managed-proxy hop mode (when TRUSTED_PROXY_CIDRS is empty and hops_count > 0)
+    if len(hops) < hops_count:
+        return direct_ip
+
+    tail = hops[-hops_count:]
+    validated: list[str] = []
+    for hop in tail:
         try:
-            addr = ipaddress.ip_address(hop)
+            validated.append(str(ipaddress.ip_address(hop)))
         except ValueError:
-            return last_valid
-        hop_str = str(addr)
-        if _is_ip_in_networks(hop_str, networks):
-            last_valid = hop_str
-            continue
-        return hop_str
-    return last_valid
+            return direct_ip
+    return validated[0]
 
 
 class RateLimitBackend(Protocol):

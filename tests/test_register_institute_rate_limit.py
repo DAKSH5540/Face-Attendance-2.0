@@ -4,6 +4,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from typing import Optional
 from unittest.mock import patch
 
 from sqlalchemy import BigInteger, create_engine
@@ -40,12 +41,21 @@ from app.database.base import Base  # noqa: E402
 from app.database.session import get_db  # noqa: E402
 
 
-def _asgi_post(path: str, payload: dict, *, client_ip: str = "203.0.113.50"):
+def _asgi_post(
+    path: str,
+    payload: dict,
+    *,
+    client_ip: str = "203.0.113.50",
+    extra_headers: Optional[dict[str, str]] = None,
+):
     body = json.dumps(payload).encode("utf-8")
     headers = [
         (b"content-type", b"application/json"),
         (b"content-length", str(len(body)).encode("utf-8")),
     ]
+    if extra_headers:
+        for k, v in extra_headers.items():
+            headers.append((k.lower().encode("latin-1"), v.encode("latin-1")))
 
     async def _call():
         sent = False
@@ -253,6 +263,39 @@ class TestRegisterInstituteRateLimit(unittest.TestCase):
             )
             self.assertEqual(st_dis, 503)
             self.assertIn("unavailable", body_dis["detail"].lower())
+
+    def test_05_two_clients_behind_trusted_proxy_hops_have_independent_429_buckets(self):
+        with (
+            patch("app.core.rate_limit.TRUSTED_PROXY_CIDRS", ()),
+            patch("app.core.rate_limit.TRUSTED_PROXY_HOPS", 2),
+            patch.object(_register_rate_limiter, "limit", 1),
+        ):
+            # Client A through same proxy IP 100.64.0.99 + egress hop 44.226.1.5
+            st_a1, _ = _asgi_post(
+                "/api/v1/auth/register-institute",
+                self._payload(30),
+                client_ip="100.64.0.99",
+                extra_headers={"X-Forwarded-For": "1.1.1.1, 198.51.100.70, 44.226.1.5"},
+            )
+            self.assertEqual(st_a1, 201)
+
+            # Client A spoofs left-side IP but keeps same real IP -> still 429
+            st_a2, _ = _asgi_post(
+                "/api/v1/auth/register-institute",
+                self._payload(31),
+                client_ip="100.64.0.99",
+                extra_headers={"X-Forwarded-For": "8.8.8.8, 198.51.100.70, 44.226.1.5"},
+            )
+            self.assertEqual(st_a2, 429)
+
+            # Client B through exact same proxy IPs gets its own independent bucket -> 201
+            st_b1, _ = _asgi_post(
+                "/api/v1/auth/register-institute",
+                self._payload(32),
+                client_ip="100.64.0.99",
+                extra_headers={"X-Forwarded-For": "198.51.100.71, 44.226.1.5"},
+            )
+            self.assertEqual(st_b1, 201)
 
 if __name__ == "__main__":
     unittest.main()
