@@ -25,6 +25,14 @@ function isPlatformPath(pathname: string): boolean {
   return pathname === "/platform" || pathname.startsWith("/platform/");
 }
 
+function isPublicPath(pathname: string): boolean {
+  return (
+    pathname === "/login" ||
+    pathname === "/register" ||
+    pathname === "/verify-email"
+  );
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -57,7 +65,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!isPlatformAdmin && !isTenantUser) {
         setUser(null);
         setError("Unsupported account scope.");
-        if (pathname !== "/login") {
+        if (!isPublicPath(pathname)) {
           router.replace("/login");
         }
         return;
@@ -73,7 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       if (err instanceof SessionExpiredError) {
         setUser(null);
-        if (pathname !== "/login") {
+        if (!isPublicPath(pathname)) {
           router.replace("/login");
         }
       } else {

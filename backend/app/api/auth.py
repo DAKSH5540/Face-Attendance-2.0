@@ -18,6 +18,8 @@ from app.core.config import (
     FRONTEND_BASE_URL,
     LOGIN_RATE_LIMIT,
     LOGIN_RATE_WINDOW_SECONDS,
+    REGISTER_RATE_LIMIT,
+    REGISTER_RATE_WINDOW_SECONDS,
     RESEND_VERIFICATION_COOLDOWN_SECONDS,
     SELECTION_TOKEN_EXPIRE_MINUTES,
 )
@@ -58,10 +60,22 @@ _login_rate_limiter = SlidingWindowRateLimiter(
     detail="Too many login attempts. Please try again later.",
 )
 
+_register_rate_limiter = SlidingWindowRateLimiter(
+    name="human_auth_register_institute",
+    limit=REGISTER_RATE_LIMIT,
+    window_seconds=REGISTER_RATE_WINDOW_SECONDS,
+    detail="Too many institute registration attempts. Please try again later.",
+)
+
 
 def reset_login_rate_limiter() -> None:
     """Clear human login rate-limit counters (for isolated tests)."""
     _login_rate_limiter.reset()
+
+
+def reset_register_rate_limiter() -> None:
+    """Clear institute registration rate-limit counters (for isolated tests)."""
+    _register_rate_limiter.reset()
 
 
 def _set_auth_cookies(response: Optional[Response], access_token: str) -> None:
@@ -295,8 +309,12 @@ def logout(response: Response):
 )
 def register_institute(
     payload: InstituteRegisterRequest,
+    request: Request = None,
     db: Session = Depends(get_db),
 ):
+    if request is not None:
+        client_ip = resolve_client_ip(request)
+        _register_rate_limiter.enforce(client_ip)
     existing_institute = (
         db.query(Institute).filter(Institute.slug == payload.slug).first()
     )

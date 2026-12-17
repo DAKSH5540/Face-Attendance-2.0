@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Lock, ScanFace } from "lucide-react";
 import { useAuth } from "@/components/AuthContext";
@@ -212,6 +213,16 @@ export default function LoginPage() {
             )}
           </CardContent>
         </Card>
+
+        <p className="text-center text-sm text-[var(--text-secondary)]">
+          New institution?{" "}
+          <Link
+            href="/register"
+            className="font-medium text-[var(--primary)] hover:underline"
+          >
+            Register your institute
+          </Link>
+        </p>
 
         <p className="flex items-center justify-center gap-1.5 text-xs text-[var(--text-muted)]">
           <Lock className="h-3.5 w-3.5" />

@@ -13,17 +13,21 @@ import type {
   InstituteListItem,
   InstituteProfileResponse,
   InstituteProfileUpdateRequest,
+  InstituteRegisterRequest,
+  InstituteRegisterResponse,
   InstituteStatus,
   InstituteStatusChangeResponse,
   LoginResponse,
   MeResponse,
   PlatformAuditLogListResponse,
+  ResendVerificationResponse,
   SectionItem,
   StudentAttendanceHistoryResponse,
   StudentImportCommitResponse,
   StudentImportPreviewResponse,
   StudentItem,
   TokenResponse,
+  VerifyEmailResponse,
 } from "./types";
 
 const API_BASE_URL = (
@@ -153,6 +157,32 @@ export const apiClient = {
     return requestJson<void>("/auth/logout", {
       method: "POST",
     });
+  },
+
+  registerInstitute(
+    payload: InstituteRegisterRequest
+  ): Promise<InstituteRegisterResponse> {
+    return requestJson<InstituteRegisterResponse>("/auth/register-institute", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  verifyEmail(token: string): Promise<VerifyEmailResponse> {
+    return requestJson<VerifyEmailResponse>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  },
+
+  resendVerification(email: string): Promise<ResendVerificationResponse> {
+    return requestJson<ResendVerificationResponse>(
+      "/auth/resend-verification",
+      {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      }
+    );
   },
 
   getMe(): Promise<MeResponse> {

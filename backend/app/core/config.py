@@ -148,6 +148,16 @@ LOGIN_RATE_WINDOW_SECONDS = float(os.getenv("LOGIN_RATE_WINDOW_SECONDS", "60"))
 if LOGIN_RATE_WINDOW_SECONDS <= 0:
     raise RuntimeError("LOGIN_RATE_WINDOW_SECONDS must be positive.")
 
+REGISTER_RATE_LIMIT = int(os.getenv("REGISTER_RATE_LIMIT", "5"))
+if REGISTER_RATE_LIMIT <= 0:
+    raise RuntimeError("REGISTER_RATE_LIMIT must be a positive integer.")
+
+REGISTER_RATE_WINDOW_SECONDS = float(
+    os.getenv("REGISTER_RATE_WINDOW_SECONDS", "300")
+)
+if REGISTER_RATE_WINDOW_SECONDS <= 0:
+    raise RuntimeError("REGISTER_RATE_WINDOW_SECONDS must be positive.")
+
 # CORS & HTTP Security Headers
 _raw_cors_origins = os.getenv("CORS_ALLOWED_ORIGINS")
 if _raw_cors_origins is not None:

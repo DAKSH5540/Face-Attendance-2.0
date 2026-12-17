@@ -23,6 +23,38 @@ export interface InstituteSelectionRequiredResponse {
 
 export type LoginResponse = TokenResponse | InstituteSelectionRequiredResponse;
 
+export interface InstituteRegisterRequest {
+  name: string;
+  slug: string;
+  email: string;
+  phone?: string | null;
+  address?: string | null;
+  timezone?: string;
+  admin: {
+    name: string;
+    email: string;
+    password: string;
+  };
+}
+
+export interface InstituteRegisterResponse {
+  institute_id: number;
+  name: string;
+  slug: string;
+  status: string;
+  email_delivery_status: string;
+  message: string;
+}
+
+export interface VerifyEmailResponse {
+  verified: boolean;
+  message: string;
+}
+
+export interface ResendVerificationResponse {
+  message: string;
+}
+
 export interface MeResponse {
   id: number;
   name: string;
