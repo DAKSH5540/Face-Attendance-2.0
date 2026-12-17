@@ -14,8 +14,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -29,6 +29,7 @@ share/python-wheels/
 #  Usually these files are written by a python script, and may contain sensitive information.
 *.manifest
 *.spec
+!desktop-app/packaging/face_attendance.spec
 
 # Installer logs
 pip-log.txt
@@ -151,3 +152,57 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+venv/
+.env
+__pycache__/
+*.pyc
+
+# --- Face Attendance SaaS Security & Runtime Exclusions ---
+# Environment & secret files (preserve safe example templates)
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!.env.production.example
+!**/.env.example
+!**/.env.production.example
+.pgpass
+
+# Private keys, TLS certificates & ACME webroot
+*.key
+*.pem
+deployment/certs/
+deployment/certbot/
+
+# Local SQLite / database files
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+
+# Node.js & Next.js build artifacts
+node_modules/
+.next/
+web/out/
+*.tsbuildinfo
+
+# Python virtual environments (root & nested)
+**/.venv/
+**/venv/
+
+# Student enrollment photographs & runtime recovery state
+backend/enrollment_images/
+enrollment_images/
+recovery_state/
+
+# Local backups, dumps & integrity manifests
+backups/
+*.dump
+*.dump.age
+*.age
+*.sha256
+*.meta.json
+*.sql
+*.bak

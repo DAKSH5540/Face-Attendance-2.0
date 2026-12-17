@@ -1,0 +1,9 @@
+# Backup artifacts and local secrets (never commit backups or keys)
+backups/
+*.dump
+*.dump.age
+*.age
+*.sha256
+*.meta.json
+*.key
+.pgpass

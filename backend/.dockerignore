@@ -1,0 +1,9 @@
+.env
+.env.*
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.db
+enrollment_images/
+.pytest_cache/

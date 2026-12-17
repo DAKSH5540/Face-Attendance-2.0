@@ -1,0 +1,141 @@
+name: CI and Release Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional immutable release tag (e.g. v1.0.0) for GHCR publish"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  backend-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Verify Alembic migration chain consistency (non-destructive)
+        run: |
+          HEADS=$(alembic -c backend/alembic.ini heads)
+          echo "$HEADS"
+          test "$(echo "$HEADS" | wc -l)" -eq 1
+          alembic -c backend/alembic.ini history >/dev/null
+      - name: Run backend security, recovery, rate-limit, and API tests
+        env:
+          SECRET_KEY: "ci-only-dummy-secret-key-at-least-32-chars"
+          ALGORITHM: "HS256"
+          ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+          DATABASE_URL: "sqlite:///./ci_unused.db"
+        run: |
+          python -m unittest \
+            tests/test_stage5_security_hardening.py \
+            tests/test_stage1_backend_reconcile_api.py \
+            tests/test_phase_e539317_attendance_ack_foundation.py \
+            tests/test_phase_e42a_device_attendance_and_deactivation.py \
+            tests/test_phase_e42b_device_sync_api.py \
+            tests/test_phase_e53938_recovery_manifest.py \
+            tests/test_phase_e539310_recovery_hardening.py \
+            tests/test_phase_e539312_anchor_first_publication.py \
+            tests/test_phase_e539314_durable_resume.py \
+            tests/test_phase_e53733_rate_limiting.py \
+            tests/test_phase_e53734_multiworker_rate_limit.py \
+            tests/test_phase_e5392_web_security_hardening.py \
+            tests/test_face_photo_upload_backend.py \
+            tests/test_student_face_photo.py \
+            tests/test_student_face_status.py \
+            tests/test_student_bulk_import.py \
+            tests/test_classes_sections_edit.py \
+            tests/test_institute_profile.py \
+            tests/test_platform_audit_logs.py \
+            tests/test_attendance_export_backend.py \
+            tests/test_student_attendance_history.py \
+            tests/test_attendance_analytics.py
+
+  web-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        run: npm ci
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Build Next.js production bundle
+        env:
+          NEXT_PUBLIC_API_BASE_URL: /api/v1
+        run: npx next build --webpack
+
+  docker-build:
+    needs: [backend-checks, web-checks]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend Docker image
+        run: docker build -f backend/Dockerfile -t face-attendance-backend:sha-${{ github.sha }} backend
+      - name: Build web Docker image
+        run: docker build -f web/Dockerfile --build-arg NEXT_PUBLIC_API_BASE_URL=/api/v1 -t face-attendance-web:sha-${{ github.sha }} web
+
+  publish-images:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [docker-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push immutable SHA-tagged images to GHCR
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SHA_TAG: sha-${{ github.sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          OWNER_LOWER=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          BACKEND_IMAGE="ghcr.io/${OWNER_LOWER}/face-attendance-backend"
+          WEB_IMAGE="ghcr.io/${OWNER_LOWER}/face-attendance-web"
+
+          docker build -f backend/Dockerfile -t "${BACKEND_IMAGE}:${SHA_TAG}" backend
+          docker push "${BACKEND_IMAGE}:${SHA_TAG}"
+
+          docker build -f web/Dockerfile --build-arg NEXT_PUBLIC_API_BASE_URL=/api/v1 -t "${WEB_IMAGE}:${SHA_TAG}" web
+          docker push "${WEB_IMAGE}:${SHA_TAG}"
+
+          if [ -n "$RELEASE_TAG" ]; then
+            docker tag "${BACKEND_IMAGE}:${SHA_TAG}" "${BACKEND_IMAGE}:${RELEASE_TAG}"
+            docker push "${BACKEND_IMAGE}:${RELEASE_TAG}"
+            docker tag "${WEB_IMAGE}:${SHA_TAG}" "${WEB_IMAGE}:${RELEASE_TAG}"
+            docker push "${WEB_IMAGE}:${RELEASE_TAG}"
+          fi
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    needs: [publish-images]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Manual release gate
+        run: |
+          echo "Release images published for commit ${{ github.sha }}."
+          echo "Deployment and database migrations are NOT run automatically; follow deployment/PRODUCTION_DEPLOYMENT_GUIDE.md."
