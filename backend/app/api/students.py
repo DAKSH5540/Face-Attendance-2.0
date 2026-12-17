@@ -5,12 +5,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from app.core.config import ENROLLMENT_IMAGES_DIR
-
 from app.core.dependencies import (
     TenantContext,
     get_tenant_context,
     require_roles,
+)
+from app.core.storage import (
+    StorageBackendError,
+    StorageConfigurationError,
+    get_enrollment_photo_storage,
+    resolve_local_student_face_photo,
 )
 from app.database.session import get_db
 from app.models.audit_log import AuditLog
@@ -103,41 +107,11 @@ def _get_student_or_404(db: Session, institute_id: int, student_id: int) -> Stud
 
 
 _ACTIVE_FACE_MODEL_VERSION = "dlib-128d"
-_REPRESENTATIVE_PHOTO_NAMES = (
-    "image_1.jpg",
-    "image_2.jpg",
-    "image_3.jpg",
-    "image_4.jpg",
-    "image_5.jpg",
-    "image_1.jpeg",
-    "image_1.png",
-)
-
-
 def _resolve_student_face_photo(
     student_id: int, root_dir: Optional[Path] = None
 ) -> Optional[Path]:
     """Return the deterministic representative enrollment photo path if safely inside root_dir."""
-    if student_id <= 0:
-        return None
-    base_root = (root_dir or Path(os.getenv("ENROLLMENT_IMAGES_DIR", str(ENROLLMENT_IMAGES_DIR)))).resolve()
-    student_dir = (base_root / f"student_{student_id}").resolve()
-    try:
-        student_dir.relative_to(base_root)
-    except ValueError:
-        return None
-    if not student_dir.is_dir():
-        return None
-
-    for filename in _REPRESENTATIVE_PHOTO_NAMES:
-        candidate = (student_dir / filename).resolve()
-        try:
-            candidate.relative_to(student_dir)
-        except ValueError:
-            continue
-        if candidate.is_file():
-            return candidate
-    return None
+    return resolve_local_student_face_photo(student_id, root_dir=root_dir)
 
 
 def _compute_face_status_map(
@@ -189,7 +163,11 @@ def _compute_face_status_map(
     return status_map
 
 
-def _serialize_student_with_face_status(student: Student, face_info: Optional[dict]) -> dict:
+def _serialize_student_with_face_status(
+    student: Student,
+    face_info: Optional[dict],
+    has_face_photo: Optional[bool] = None,
+) -> dict:
     info = face_info or {
         "face_registered": False,
         "face_registration_status": "NOT_REGISTERED",
@@ -197,6 +175,10 @@ def _serialize_student_with_face_status(student: Student, face_info: Optional[di
         "face_image_count": None,
         "face_registered_at": None,
     }
+    if has_face_photo is None:
+        has_face_photo = get_enrollment_photo_storage().has_student_photo(
+            student.institute_id, student.id
+        )
     return {
         "id": student.id,
         "institute_id": student.institute_id,
@@ -207,7 +189,7 @@ def _serialize_student_with_face_status(student: Student, face_info: Optional[di
         "parent_name": student.parent_name,
         "parent_phone": student.parent_phone,
         "status": student.status,
-        "has_face_photo": _resolve_student_face_photo(student.id) is not None,
+        "has_face_photo": has_face_photo,
         **info,
     }
 
@@ -324,8 +306,13 @@ def get_students(
     face_map = _compute_face_status_map(
         db, ctx.institute_id, [s.id for s in students]
     )
+    photo_student_ids = get_enrollment_photo_storage().list_student_ids_with_photos(
+        ctx.institute_id, [s.id for s in students]
+    )
     return [
-        _serialize_student_with_face_status(s, face_map.get(s.id))
+        _serialize_student_with_face_status(
+            s, face_map.get(s.id), has_face_photo=(s.id in photo_student_ids)
+        )
         for s in students
     ]
 
@@ -382,15 +369,21 @@ def get_student_face_photo(
     db: Session = Depends(get_db),
 ):
     student = _get_student_or_404(db, ctx.institute_id, student_id)
-    photo_path = _resolve_student_face_photo(student.id)
-    if photo_path is None:
+    try:
+        stored = get_enrollment_photo_storage().get_student_photo(
+            ctx.institute_id, student.id
+        )
+    except (StorageBackendError, StorageConfigurationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Enrollment photograph storage is temporarily unavailable",
+        ) from exc
+
+    if stored is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Enrollment photograph not found",
         )
-
-    media_type = "image/png" if photo_path.suffix.lower() == ".png" else "image/jpeg"
-    data = photo_path.read_bytes()
 
     db.add(
         AuditLog(
@@ -399,14 +392,14 @@ def get_student_face_photo(
             action="STUDENT_FACE_PHOTO_VIEWED",
             entity_type="student",
             entity_id=str(student.id),
-            details={"photo_name": photo_path.name},
+            details={"photo_name": stored.filename},
         )
     )
     db.commit()
 
     return Response(
-        content=data,
-        media_type=media_type,
+        content=stored.data,
+        media_type=stored.media_type,
         headers={
             "Cache-Control": "private, no-store, max-age=0",
             "Pragma": "no-cache",

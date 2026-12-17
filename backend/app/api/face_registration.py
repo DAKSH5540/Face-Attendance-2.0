@@ -1,14 +1,15 @@
 import io
-import os
-from pathlib import Path
-import tempfile
 import warnings
 
-from app.core.config import ENROLLMENT_IMAGES_DIR
 from app.core.dependencies import (
     TenantContext,
     get_tenant_context,
     require_roles,
+)
+from app.core.storage import (
+    StorageBackendError,
+    StorageConfigurationError,
+    get_enrollment_photo_storage,
 )
 from app.database.session import get_db
 from app.models.audit_log import AuditLog
@@ -203,14 +204,6 @@ def update_face_registration(
     return {"message": "Face re-registered successfully"}
 
 
-def _restrict_posix_mode(path: Path, mode: int) -> None:
-    if os.name == "posix" and path.exists():
-        try:
-            os.chmod(path, mode)
-        except OSError:
-            pass
-
-
 def _validate_and_reencode_jpeg(raw_bytes: bytes) -> bytes:
     """Decode uploaded image bytes, validate dimensions, and re-encode as clean JPEG without EXIF."""
     if not raw_bytes:
@@ -279,43 +272,16 @@ async def upload_face_photo(
     raw_bytes = await file.read(_MAX_PHOTO_BYTES + 1)
     clean_jpeg = _validate_and_reencode_jpeg(raw_bytes)
 
-    base_root = Path(
-        os.getenv("ENROLLMENT_IMAGES_DIR", str(ENROLLMENT_IMAGES_DIR))
-    ).resolve()
-    base_root.mkdir(parents=True, exist_ok=True)
-    _restrict_posix_mode(base_root, 0o700)
-
-    student_dir = (base_root / f"student_{student.id}").resolve()
     try:
-        student_dir.relative_to(base_root)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid student photo directory") from exc
-
-    student_dir.mkdir(parents=True, exist_ok=True)
-    _restrict_posix_mode(student_dir, 0o700)
-
-    target_path = (student_dir / "image_1.jpg").resolve()
-    try:
-        target_path.relative_to(student_dir)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid target photo path") from exc
-
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=".image_1_", suffix=".tmp", dir=str(student_dir)
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as fp:
-            fp.write(clean_jpeg)
-            fp.flush()
-            os.fsync(fp.fileno())
-        _restrict_posix_mode(tmp_path, 0o600)
-        os.replace(tmp_path, target_path)
-        _restrict_posix_mode(target_path, 0o600)
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-        raise
+        storage = get_enrollment_photo_storage()
+        photo_name = storage.put_student_photo(
+            ctx.institute_id, student.id, clean_jpeg
+        )
+    except (StorageBackendError, StorageConfigurationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Enrollment photograph storage is temporarily unavailable",
+        ) from exc
 
     db.add(
         AuditLog(
@@ -324,7 +290,7 @@ async def upload_face_photo(
             action="STUDENT_FACE_PHOTO_UPLOADED",
             entity_type="student",
             entity_id=str(student.id),
-            details={"photo_name": "image_1.jpg", "bytes": len(clean_jpeg)},
+            details={"photo_name": photo_name, "bytes": len(clean_jpeg)},
         )
     )
     db.commit()
